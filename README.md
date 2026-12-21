@@ -1,0 +1,15 @@
+# ATLAS — receita remota em preparação
+
+Estado: não executada. Colocar estes arquivos na raiz do repositório público autorizado `atlas-xmr-solo-1`, preservando `.github/workflows/atlas-windows.yml`. Não há trigger push/pull_request: execução exclusivamente manual. Não habilitar larger runners, cache pago, releases automáticas ou serviços. `free_budget_confirmed` exige conferência da conta, armazenamento compartilhado e bloqueio de gastos; não é verificação automática de faturamento.
+
+O workflow compila dependências a partir das fontes, com SHA-256 exigido pelo CMake upstream, em vez de vincular cegamente os binários do repositório xmrig-deps. A revisão oficial das receitas é `17c82cb8c06074497f371ec2045364783f2053ba`. libuv 1.53.0, hwloc 2.15.0 e OpenSSL 3.5.9. Requer VS2022 C++ x64, SDK Windows com mt/dumpbin/MASM, CMake >=3.25, Ninja, Git, Perl nativo Windows e NASM. Não instalar ferramentas no computador da empresa. A descoberta exata de Perl/NASM na imagem ainda pode precisar de ajuste após o primeiro log remoto.
+
+Assinatura do commit XMRig é conferida pelo endpoint de verificação do GitHub; não equivale à verificação GPG independente com chave autenticada. Os hashes das dependências vêm da receita oficial fixada: garantem correspondência ao esperado por esse mantenedor, mas autenticação independente perante cada fornecedor segue pendente. O pipeline deve produzir um candidato de engenharia, nunca um selo de segurança.
+
+O script recusa execução fora de Actions Windows, exclui bin/ na materialização do código, verifica MSR OFF/RandomX ON no cache, ausência de fontes MSR no grafo, indicadores WinRing0 no PE, importações de serviços e manifesto asInvoker. Essas verificações combinadas são evidência limitada; não substituem revisão completa do mapa/disassembly e testes comportamentais. Se alguma falhar, o trabalho termina com erro. Artefatos de uma execução com falha não são aprovados.
+
+Não executar o candidato no Actions nesta receita. Os termos proíbem cryptomining; obter esclarecimento do provedor antes de qualquer benchmark do minerador. Não trocar o nome do programa nem esconder sua finalidade para evitar essa limitação. Validar offline em VM pessoal remota já licenciada, com rede desligada e CPU sem AES/AVX, seguida de teste no i3-550 real com usuário padrão.
+
+Reprodutibilidade: fontes e action estão fixadas por SHA; versões e hashes externos ficam em dependency-lock.cmake. A imagem windows-2022 é mutável. O workflow registra ImageVersion, compilador e ferramentas, mas ainda não fixa todo o ambiente. Apenas após duas compilações limpas com toolchain idêntica, comparação binária e investigação de divergências será possível alegar reprodutibilidade bit a bit. /Brepro sozinho não garante isso, especialmente com /GL upstream.
+
+Armazenamento: retenção de 1 dia reduz ocupação, mas não assegura custo zero se a conta já esgotou a franquia compartilhada. Não marcar a confirmação nem iniciar antes de verificar isso. O candidato não é automaticamente publicado como release. Não existe aprovação automática de segurança.
