@@ -34,7 +34,9 @@ try {
     $vs = & $vswhere -version '[17.0,18.0)' -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     if (-not $vs) { throw 'Visual Studio 2022 C++ ausente' }
     $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
-    $lines = & cmd.exe /d /s /c "`"`"$vcvars`" >nul && set`""
+    $envBatch = Join-Path $root 'load-vcvars.cmd'
+    @("@echo off", "call `"$vcvars`" >nul", 'if errorlevel 1 exit /b 1', 'set') | Set-Content -LiteralPath $envBatch -Encoding ascii
+    $lines = & cmd.exe /d /c $envBatch
     if ($LASTEXITCODE) { throw 'vcvars64 falhou' }
     foreach ($line in $lines) {
         if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1],$Matches[2],'Process') }
