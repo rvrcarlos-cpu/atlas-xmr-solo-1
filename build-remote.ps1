@@ -43,6 +43,14 @@ try {
     }
     & cl /Bv 2>&1 | Out-Host # no input files; this information-only call can return nonzero
     Invoke-Checked perl @('-V')
+    $nasmArchive = Join-Path $audit 'nasm-2.16.03-win64.zip'
+    $nasmUrl = 'https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip'
+    Invoke-WebRequest $nasmUrl -OutFile $nasmArchive
+    $nasmHash = (Get-FileHash $nasmArchive -Algorithm SHA256).Hash
+    if ($nasmHash -ne '3EE4782247BCB874378D02F7EAB4E294A84D3D15F3F6EE2DE2F47A46AA7226E6') { throw 'NASM checksum mismatch' }
+    Expand-Archive -LiteralPath $nasmArchive -DestinationPath (Join-Path $root 'tools')
+    $env:PATH = (Join-Path $root 'tools/nasm-2.16.03') + ';' + $env:PATH
+    @{Url=$nasmUrl;SHA256=$nasmHash;Trust='Official HTTPS download; pinned checksum corroborated by mod_http3 recipe; independent vendor signature not verified'} | ConvertTo-Json | Set-Content "$audit/nasm-provenance.json"
     Invoke-Checked nasm @('-v')
     $verification = Invoke-RestMethod "https://api.github.com/repos/xmrig/xmrig/commits/$sourceSha"
     $verification | ConvertTo-Json -Depth 30 | Set-Content "$audit/github-source-verification.json"
