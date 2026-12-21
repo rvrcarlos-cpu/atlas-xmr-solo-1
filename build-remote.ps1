@@ -67,7 +67,18 @@ try {
     $cache = Get-Content build/CMakeCache.txt -Raw
     if ($cache -notmatch '(?m)^WITH_MSR:BOOL=OFF\r?$' -or $cache -notmatch '(?m)^WITH_RANDOMX:BOOL=ON\r?$') { throw 'Opções divergentes' }
     $commands = Get-Content build/compile_commands.json -Raw
-    if ($commands -match '(?i)XMRIG_FEATURE_MSR|XMRIG_FIX_RYZEN|[\\/]Msr[^\\/]*\.cpp|[\\/]RxMsr\.cpp|[\\/]RxFix[^\\/]*\.cpp|/arch:AVX|march=native') { throw 'MSR ou flags globais incompatíveis no grafo' }
+    Copy-Item build/CMakeCache.txt,build/compile_commands.json "$audit/"
+    if ($commands -match '(?i)XMRIG_FEATURE_MSR|XMRIG_FIX_RYZEN|[\\/]Msr[^\\/]*\.cpp|[\\/]RxMsr\.cpp|[\\/]RxFix[^\\/]*\.cpp|march=native') { throw 'MSR ou flags nativas no grafo' }
+    $specialized = @()
+    foreach ($entry in ($commands | ConvertFrom-Json)) {
+        if ($entry.command -match '(?i)/arch:AVX') {
+            $fileName = [IO.Path]::GetFileName($entry.file)
+            $expectedFlag = switch ($fileName) { 'argon2-avx2.c' { '/arch:AVX2' } 'argon2-avx512f.c' { '/arch:AVX512F' } default { throw "AVX em unidade não permitida: $($entry.file)" } }
+            if ($entry.command -notmatch ([regex]::Escape($expectedFlag) + '(?=\s|$|\")')) { throw 'Flag especializada divergente' }
+            $specialized += $entry
+        }
+    }
+    $specialized | ConvertTo-Json -Depth 5 | Set-Content "$audit/specialized-argon2-commands.json"
     Invoke-Checked cmake @('--build','build','--parallel','2','--verbose')
     $exe = Join-Path $root 'build/xmrig.exe'
     if (-not (Test-Path $exe)) { throw 'Executável ausente' }
