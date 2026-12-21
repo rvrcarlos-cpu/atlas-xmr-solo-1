@@ -1,0 +1,47 @@
+name: ATLAS Windows x64 build only
+on:
+  workflow_dispatch:
+    inputs:
+      free_budget_confirmed:
+        description: 'Confirme franquia de armazenamento e bloqueio de gastos; runner padrão público'
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: atlas-build
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.event.repository.private == false && inputs.free_budget_confirmed
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Fetch exact workflow revision
+        env:
+          REPO: ${{ github.repository }}
+          REV: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git init recipe
+          if ($LASTEXITCODE) { throw 'git init' }
+          git -C recipe remote add origin "https://github.com/$env:REPO.git"
+          git -C recipe fetch --depth 1 origin $env:REV
+          if ($LASTEXITCODE) { throw 'git fetch' }
+          git -C recipe checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE) { throw 'git checkout' }
+      - name: Build and inspect without running XMRig
+        run: ./recipe/build-remote.ps1
+      - name: Upload evidence and candidate (not approved)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: atlas-candidate-${{ github.run_id }}
+          path: audit/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 9
