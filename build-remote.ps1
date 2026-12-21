@@ -56,6 +56,13 @@ try {
     $verification | ConvertTo-Json -Depth 30 | Set-Content "$audit/github-source-verification.json"
     if ($verification.sha -ne $sourceSha -or -not $verification.commit.verification.verified) { throw 'GitHub não confirmou assinatura do commit fonte' }
     Fetch-Exact 'source' 'https://github.com/xmrig/xmrig.git' $sourceSha -ExcludeBin
+    $cmakePath = Join-Path $root 'source/CMakeLists.txt'
+    $cmakeText = [IO.File]::ReadAllText($cmakePath)
+    $packagingCondition = '    if (NOT ARM_TARGET)'
+    if (($cmakeText.Split($packagingCondition).Count - 1) -ne 1) { throw 'Condição de empacotamento upstream mudou' }
+    [IO.File]::WriteAllText($cmakePath,$cmakeText.Replace($packagingCondition,'    if (NOT ARM_TARGET AND WITH_MSR)'),[Text.UTF8Encoding]::new($false))
+    & git -C source diff -- CMakeLists.txt | Set-Content "$audit/SOURCE-PACKAGING.patch" -Encoding utf8NoBOM
+    if ($LASTEXITCODE) { throw 'Não foi possível registrar patch de empacotamento' }
     Fetch-Exact 'deps' 'https://github.com/xmrig/xmrig-deps.git' $depsSha
     Copy-Item deps/cmake/versions.cmake "$audit/dependency-lock.cmake"
     # Direct entry builds sources with VS2022, avoiding update.cmake's VS18-only auto-discovery.
