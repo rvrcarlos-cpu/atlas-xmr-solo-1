@@ -113,7 +113,7 @@ try {
     Get-ChildItem $candidate -Recurse -File | ForEach-Object {
         if ($_.Extension -eq '.sys' -or $_.Name -match '(?i)winring') { throw 'Driver no pacote' }
     }
-    Get-ChildItem $audit -Recurse -File | Where-Object Name -NE 'build-transcript.txt' | ForEach-Object {
+    Get-ChildItem $audit -Recurse -File | Where-Object { $_.Name -notin @('build-transcript.txt','FILES-SHA256.csv') } | ForEach-Object {
         [pscustomobject]@{Path=[IO.Path]::GetRelativePath($audit,$_.FullName);SHA256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash;Bytes=$_.Length}
     } | Export-Csv "$audit/FILES-SHA256.csv" -NoTypeInformation
     # Never execute the candidate here: no pool, benchmark, service or driver.
