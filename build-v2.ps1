@@ -20,7 +20,7 @@ try {
     $sourceSha = 'be97bc8f864fdd94b1c336c8ee62136578f0b080'
     $uvSha = 'cb0d6dd2128d5a95bd242c6cc982a24fe608fa93da57b6b4ec763b0018c53e64'
     $patch = Join-Path $root 'recipe/atlas-v2.patch'
-    if ((Get-FileHash $patch).Hash -ne '5A1014284B3424F7423E62F4C5B10D33F8BFD70C993E6BAD0A785A06A37FC664') { throw 'Patch hash mismatch' }
+    if ((Get-FileHash $patch).Hash -ne '364DD675A28A513BF85C03F87F4323EB4D3D9295D21FE1F880018A1FC6564FB8') { throw 'Patch hash mismatch' }
     @{Source=$sourceSha;Recipe=$env:GITHUB_SHA;Run=$env:GITHUB_RUN_ID;ImageOS=$env:ImageOS;ImageVersion=$env:ImageVersion;Status='NOT APPROVED FOR OPERATION';AuthorizedDestinations=@();Libuv='1.53.0';LibuvSHA256=$uvSha} | ConvertTo-Json -Depth 5 | Set-Content "$audit/provenance.json"
     $verification = Invoke-RestMethod "https://api.github.com/repos/xmrig/xmrig/commits/$sourceSha"
     $verification | ConvertTo-Json -Depth 30 | Set-Content "$audit/github-source-verification.json"
@@ -105,8 +105,8 @@ try {
     $repro | ConvertTo-Json -Depth 6 | Set-Content "$audit/reproducibility.json"
     if ($repro[0].ExeSHA256 -ne $repro[1].ExeSHA256) { throw 'Clean rebuild executables differ; reproducibility unresolved' }
     # Compile a fixed-vector lab harness; never run it on this runner.
-    $hook = Join-Path $root 'recipe/vector-hook.cmake'
-    $harness = Join-Path $root 'recipe/VectorHarness.cpp'
+    $hook = (Join-Path $root 'recipe/vector-hook.cmake').Replace('\','/')
+    $harness = (Join-Path $root 'recipe/VectorHarness.cpp').Replace('\','/')
     Checked cmake @('-S','source','-B','build',"-DCMAKE_PROJECT_xmrig_INCLUDE=$hook","-DATLAS_VECTOR_HARNESS=$harness")
     Checked cmake @('--build','build','--target','atlas-vectors','--parallel','2')
     New-Item -ItemType Directory -Path "$audit/lab-harness" | Out-Null
