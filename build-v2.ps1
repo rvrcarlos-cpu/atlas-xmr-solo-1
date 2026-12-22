@@ -85,7 +85,10 @@ try {
         Checked cmake @('--build','build','--parallel','2','--verbose')
         $passDir = Join-Path $audit "build$pass"
         New-Item -ItemType Directory -Path $passDir | Out-Null
-        Copy-Item build/xmrig.exe,build/CMakeCache.txt,build/compile_commands.json,build/xmrig.map "$passDir/"
+        # WITH_TLS=OFF makes upstream name the target xmrig-notls.
+        Copy-Item build/xmrig-notls.exe "$passDir/xmrig.exe"
+        Copy-Item build/xmrig-notls.map "$passDir/xmrig.map"
+        Copy-Item build/CMakeCache.txt,build/compile_commands.json "$passDir/"
         Copy-Item libuv-build/CMakeCache.txt "$passDir/libuv-CMakeCache.txt"
         Get-ChildItem "$stage/lib" -Filter '*.lib' | ForEach-Object { Copy-Item $_.FullName "$passDir/" }
         $sinkScan | ConvertTo-Json | Set-Content "$passDir/application-source-hashes.json"
@@ -101,6 +104,17 @@ try {
     }
     $repro | ConvertTo-Json -Depth 6 | Set-Content "$audit/reproducibility.json"
     if ($repro[0].ExeSHA256 -ne $repro[1].ExeSHA256) { throw 'Clean rebuild executables differ; reproducibility unresolved' }
+    # Compile a fixed-vector lab harness; never run it on this runner.
+    $hook = Join-Path $root 'recipe/vector-hook.cmake'
+    $harness = Join-Path $root 'recipe/VectorHarness.cpp'
+    Checked cmake @('-S','source','-B','build',"-DCMAKE_PROJECT_xmrig_INCLUDE=$hook","-DATLAS_VECTOR_HARNESS=$harness")
+    Checked cmake @('--build','build','--target','atlas-vectors','--parallel','2')
+    New-Item -ItemType Directory -Path "$audit/lab-harness" | Out-Null
+    Copy-Item build/atlas-vectors.exe "$audit/lab-harness/"
+    Copy-Item $harness,$hook "$audit/lab-harness/"
+    & dumpbin /headers /imports build/atlas-vectors.exe | Set-Content "$audit/lab-harness/pe-inspection.txt"
+    if ($LASTEXITCODE) { throw 'Harness inspection failed' }
+    if ((Get-Content "$audit/lab-harness/pe-inspection.txt" -Raw) -match '(?i)LsaAddAccountRights|AdjustTokenPrivileges|CreateService[AW]|OpenSCManager[AW]') { throw 'Privilege mechanism in harness' }
     $candidate = Join-Path $audit 'candidate'
     New-Item -ItemType Directory -Path $candidate | Out-Null
     Copy-Item "$audit/build2/xmrig.exe" "$candidate/xmrig.exe"
