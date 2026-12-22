@@ -1,4 +1,4 @@
-name: ATLAS Windows x64 build only
+name: ATLAS V2 restricted Windows x64 build only
 on:
   workflow_dispatch:
     inputs:
@@ -35,12 +35,12 @@ jobs:
           git -C recipe checkout --detach FETCH_HEAD
           if ($LASTEXITCODE) { throw 'git checkout' }
       - name: Build and inspect without running XMRig
-        run: ./recipe/build-remote.ps1
+        run: ./recipe/build-v2.ps1
       - name: Upload evidence and candidate (not approved)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: atlas-candidate-${{ github.run_id }}
+          name: atlas-v2-candidate-${{ github.run_id }}
           path: audit/
           if-no-files-found: error
           retention-days: 1
