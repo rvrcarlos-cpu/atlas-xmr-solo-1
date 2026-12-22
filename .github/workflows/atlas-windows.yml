@@ -32,7 +32,7 @@ jobs:
           git -C recipe remote add origin "https://github.com/$env:REPO.git"
           git -C recipe fetch --depth 1 origin $env:REV
           if ($LASTEXITCODE) { throw 'git fetch' }
-          git -C recipe checkout --detach FETCH_HEAD
+          git -C recipe -c core.autocrlf=false checkout --detach FETCH_HEAD
           if ($LASTEXITCODE) { throw 'git checkout' }
       - name: Build and inspect without running XMRig
         run: ./recipe/build-v2.ps1
