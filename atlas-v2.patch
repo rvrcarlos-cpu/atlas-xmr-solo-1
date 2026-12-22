@@ -1,0 +1,438 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -39,6 +39,11 @@
+ option(HWLOC_DEBUG          "Enable hwloc debug helpers and log" OFF)
+ 
+ 
++# ATLAS V2 modification, 2026-12-22: restricted Windows offline candidate.
++if (WITH_MSR OR WITH_HTTP OR WITH_TLS OR WITH_HWLOC OR WITH_OPENCL OR WITH_CUDA OR WITH_DMI OR WITH_ENV_VARS)
++    message(FATAL_ERROR "ATLAS V2 requires MSR/HTTP/TLS/HWLOC/GPU/DMI/ENV disabled")
++endif()
++add_definitions(-DATLAS_RESTRICTED_V2)
+ set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/cmake")
+ 
+ 
+@@ -240,7 +245,7 @@
+ target_link_libraries(${CMAKE_PROJECT_NAME} ${XMRIG_ASM_LIBRARY} ${OPENSSL_LIBRARIES} ${UV_LIBRARIES} ${EXTRA_LIBS} ${CPUID_LIB} ${ARGON2_LIBRARY} ${ETHASH_LIBRARY} ${GHOSTRIDER_LIBRARY})
+ 
+ if (WIN32)
++    if (NOT ARM_TARGET AND WITH_MSR)
+-    if (NOT ARM_TARGET)
+         add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/bin/WinRing0/WinRing0x64.sys" $<TARGET_FILE_DIR:${CMAKE_PROJECT_NAME}>)
+     endif()
+ 
+--- a/src/crypto/common/VirtualMemory_win.cpp
++++ b/src/crypto/common/VirtualMemory_win.cpp
+@@ -20,8 +20,6 @@
+ 
+ #include <winsock2.h>
+ #include <windows.h>
+-#include <ntsecapi.h>
+-#include <tchar.h>
+ 
+ 
+ #include "crypto/common/VirtualMemory.h"
+@@ -42,111 +40,8 @@
+ static bool hugepagesAvailable = false;
+ 
+ 
++// ATLAS V2: no token adjustment or account-right assignment is compiled.
+-/*****************************************************************
+-SetLockPagesPrivilege: a function to obtain or
+-release the privilege of locking physical pages.
+ 
+-Inputs:
+-
+-HANDLE hProcess: Handle for the process for which the
+-privilege is needed
+-
+-BOOL bEnable: Enable (TRUE) or disable?
+-
+-Return value: TRUE indicates success, FALSE failure.
+-
+-*****************************************************************/
+-/**
+- * AWE Example: https://msdn.microsoft.com/en-us/library/windows/desktop/aa366531(v=vs.85).aspx
+- * Creating a File Mapping Using Large Pages: https://msdn.microsoft.com/en-us/library/aa366543(VS.85).aspx
+- */
+-static BOOL SetLockPagesPrivilege() {
+-    HANDLE token;
+-
+-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) {
+-        return FALSE;
+-    }
+-
+-    TOKEN_PRIVILEGES tp;
+-    tp.PrivilegeCount = 1;
+-    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+-
+-    if (!LookupPrivilegeValue(nullptr, SE_LOCK_MEMORY_NAME, &(tp.Privileges[0].Luid))) {
+-        return FALSE;
+-    }
+-
+-    BOOL rc = AdjustTokenPrivileges(token, FALSE, (PTOKEN_PRIVILEGES) &tp, 0, nullptr, nullptr);
+-    if (!rc || GetLastError() != ERROR_SUCCESS) {
+-        return FALSE;
+-    }
+-
+-    CloseHandle(token);
+-
+-    return TRUE;
+-}
+-
+-
+-static LSA_UNICODE_STRING StringToLsaUnicodeString(LPCTSTR string) {
+-    LSA_UNICODE_STRING lsaString;
+-
+-    const auto dwLen = (DWORD) wcslen(string);
+-    lsaString.Buffer = (LPWSTR) string;
+-    lsaString.Length = (USHORT)((dwLen) * sizeof(WCHAR));
+-    lsaString.MaximumLength = (USHORT)((dwLen + 1) * sizeof(WCHAR));
+-    return lsaString;
+-}
+-
+-
+-static BOOL ObtainLockPagesPrivilege() {
+-    HANDLE token;
+-    PTOKEN_USER user = nullptr;
+-
+-    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+-        DWORD size = 0;
+-
+-        GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+-        if (size) {
+-            user = (PTOKEN_USER) LocalAlloc(LPTR, size);
+-        }
+-
+-        GetTokenInformation(token, TokenUser, user, size, &size);
+-        CloseHandle(token);
+-    }
+-
+-    if (!user) {
+-        return FALSE;
+-    }
+-
+-    LSA_HANDLE handle;
+-    LSA_OBJECT_ATTRIBUTES attributes;
+-    ZeroMemory(&attributes, sizeof(attributes));
+-
+-    BOOL result = FALSE;
+-    if (LsaOpenPolicy(nullptr, &attributes, POLICY_ALL_ACCESS, &handle) == 0) {
+-        LSA_UNICODE_STRING str = StringToLsaUnicodeString(_T(SE_LOCK_MEMORY_NAME));
+-
+-        if (LsaAddAccountRights(handle, user->User.Sid, &str, 1) == 0) {
+-            LOG_NOTICE("Huge pages support was successfully enabled, but reboot required to use it");
+-            result = TRUE;
+-        }
+-
+-        LsaClose(handle);
+-    }
+-
+-    LocalFree(user);
+-    return result;
+-}
+-
+-
+-static BOOL TrySetLockPagesPrivilege() {
+-    if (SetLockPagesPrivilege()) {
+-        return TRUE;
+-    }
+-
+-    return ObtainLockPagesPrivilege() && SetLockPagesPrivilege();
+-}
+-
+-
+ } // namespace xmrig
+ 
+ 
+@@ -188,30 +83,16 @@
+ 
+ void *xmrig::VirtualMemory::allocateExecutableMemory(size_t size, bool hugePages)
+ {
++    // ATLAS V2: normal pages only, independent of caller configuration.
++    (void) hugePages;
++    return VirtualAlloc(nullptr, size, MEM_COMMIT | MEM_RESERVE, SECURE_PAGE_EXECUTE_READWRITE);
+-    void* result = nullptr;
+-
+-    if (hugePages) {
+-        result = VirtualAlloc(nullptr, align(size), MEM_COMMIT | MEM_RESERVE | MEM_LARGE_PAGES, SECURE_PAGE_EXECUTE_READWRITE);
+-    }
+-
+-    if (!result) {
+-        result = VirtualAlloc(nullptr, size, MEM_COMMIT | MEM_RESERVE, SECURE_PAGE_EXECUTE_READWRITE);
+-    }
+-
+-    return result;
+ }
+ 
+ 
+ void *xmrig::VirtualMemory::allocateLargePagesMemory(size_t size)
+ {
++    (void) size;
++    return nullptr; // ATLAS V2: huge pages deliberately unavailable.
+-    const size_t min = GetLargePageMinimum();
+-    void *mem        = nullptr;
+-
+-    if (min > 0) {
+-        mem = VirtualAlloc(nullptr, align(size, min), MEM_COMMIT | MEM_RESERVE | MEM_LARGE_PAGES, PAGE_READWRITE);
+-    }
+-
+-    return mem;
+ }
+ 
+ 
+@@ -235,9 +116,8 @@
+ 
+ void xmrig::VirtualMemory::osInit(size_t hugePageSize)
+ {
++    (void) hugePageSize;
++    hugepagesAvailable = false; // ATLAS V2: never request or grant privileges.
+-    if (hugePageSize) {
+-        hugepagesAvailable = TrySetLockPagesPrivilege();
+-    }
+ }
+ 
+ 
+--- a/src/backend/cpu/CpuConfig.h
++++ b/src/backend/cpu/CpuConfig.h
+@@ -65,15 +65,15 @@
+     void read(const rapidjson::Value &value);
+ 
+     inline bool isEnabled() const                       { return m_enabled; }
++    inline bool isHugePages() const                     { return false; } // ATLAS V2
++    inline bool isHugePagesJit() const                  { return false; } // ATLAS V2
+-    inline bool isHugePages() const                     { return m_hugePageSize > 0; }
+-    inline bool isHugePagesJit() const                  { return m_hugePagesJit; }
+     inline bool isShouldSave() const                    { return m_shouldSave; }
+     inline bool isYield() const                         { return m_yield; }
+     inline const Assembly &assembly() const             { return m_assembly; }
+     inline const String &argon2Impl() const             { return m_argon2Impl; }
+     inline const Threads<CpuThreads> &threads() const   { return m_threads; }
+     inline int priority() const                         { return m_priority; }
++    inline size_t hugePageSize() const                  { return 0; } // ATLAS V2
+-    inline size_t hugePageSize() const                  { return m_hugePageSize * 1024U; }
+     inline uint32_t limit() const                       { return m_limit; }
+ 
+ private:
+@@ -95,7 +95,7 @@
+     bool m_yield            = true;
+     int m_memoryPool        = 0;
+     int m_priority          = -1;
++    size_t m_hugePageSize   = 0; // ATLAS V2
+-    size_t m_hugePageSize   = kDefaultHugePageSizeKb;
+     String m_argon2Impl;
+     Threads<CpuThreads> m_threads;
+     uint32_t m_limit        = 100;
+--- a/src/backend/cpu/CpuConfig.cpp
++++ b/src/backend/cpu/CpuConfig.cpp
+@@ -53,7 +53,7 @@
+ 
+ bool xmrig::CpuConfig::isHwAES() const
+ {
++    return false; // ATLAS V2: software AES regardless of configuration.
+-    return (m_aes == AES_AUTO ? (Cpu::info()->hasAES() ? AES_HW : AES_SOFT) : m_aes) == AES_HW;
+ }
+ 
+ 
+@@ -145,7 +145,7 @@
+ #       endif
+ 
+ #       ifdef XMRIG_ALGO_ARGON2
++        m_argon2Impl = String(); // ATLAS V2: automatic CPU-checked dispatch only.
+-        m_argon2Impl = Json::getString(value, kArgon2Impl);
+ #       endif
+ 
+         m_threads.read(value);
+--- a/src/base/net/stratum/Client.cpp
++++ b/src/base/net/stratum/Client.cpp
+@@ -260,20 +260,8 @@
+ 
+ void xmrig::Client::connect()
+ {
++    LOG_ERR("ATLAS V2: operational connections denied (empty authorized destination set)");
++    return;
+-    if (m_pool.proxy().isValid()) {
+-        m_socks5 = new Socks5(this);
+-        resolve(m_pool.proxy().host());
+-
+-        return;
+-    }
+-
+-#   ifdef XMRIG_FEATURE_TLS
+-    if (m_pool.isTLS()) {
+-        m_tls = new Tls(this);
+-    }
+-#   endif
+-
+-    resolve(m_pool.host());
+ }
+ 
+ 
+@@ -576,22 +564,9 @@
+ 
+ void xmrig::Client::connect(const sockaddr *addr)
+ {
++    (void) addr;
++    LOG_ERR("ATLAS V2: TCP connection denied");
++    return;
+-    setState(ConnectingState);
+-
+-    auto req = new uv_connect_t;
+-    req->data = m_storage.ptr(m_key);
+-
+-    m_socket = new uv_tcp_t;
+-    m_socket->data = m_storage.ptr(m_key);
+-
+-    uv_tcp_init(uv_default_loop(), m_socket);
+-    uv_tcp_nodelay(m_socket, 1);
+-
+-    if (Platform::hasKeepalive()) {
+-        uv_tcp_keepalive(m_socket, 1, 60);
+-    }
+-
+-    uv_tcp_connect(req, m_socket, addr, onConnect);
+ }
+ 
+ 
+--- a/src/base/net/dns/DnsUvBackend.cpp
++++ b/src/base/net/dns/DnsUvBackend.cpp
+@@ -93,12 +93,9 @@
+ 
+ bool xmrig::DnsUvBackend::resolve(const String &host)
+ {
++    (void) host;
++    m_status = UV_EACCES; // ATLAS V2: no system DNS query or request allocation.
++    return false;
+-    m_req = std::make_shared<uv_getaddrinfo_t>();
+-    m_req->data = getStorage().ptr(m_key);
+-
+-    m_status = uv_getaddrinfo(uv_default_loop(), m_req.get(), DnsUvBackend::onResolved, host.data(), nullptr, &hints);
+-
+-    return m_status == 0;
+ }
+ 
+ 
+--- a/src/base/net/stratum/Pools.cpp
++++ b/src/base/net/stratum/Pools.cpp
+@@ -72,11 +72,7 @@
+ 
+ int xmrig::Pools::donateLevel() const
+ {
++    return 0; // ATLAS V2: no destination, including donation, is authorized.
+-#   ifdef XMRIG_FEATURE_BENCHMARK
+-    return benchSize() || (m_benchmark && !m_benchmark->id().isEmpty()) ? 0 : m_donateLevel;
+-#   else
+-    return m_donateLevel;
+-#   endif
+ }
+ 
+ 
+@@ -142,26 +138,8 @@
+     }
+ #   endif
+ 
++    // ATLAS V2: only local benchmark configuration is accepted; operational pools ignored.
+-    const rapidjson::Value &pools = reader.getArray(kPools);
+-    if (!pools.IsArray()) {
+-        return;
+-    }
+ 
+-    for (const rapidjson::Value &value : pools.GetArray()) {
+-        if (!value.IsObject()) {
+-            continue;
+-        }
+-
+-        Pool pool(value);
+-        if (pool.isValid()) {
+-            m_data.push_back(std::move(pool));
+-        }
+-    }
+-
+-    setDonateLevel(reader.getInt(kDonateLevel, kDefaultDonateLevel));
+-    setProxyDonate(reader.getInt(kDonateOverProxy, PROXY_DONATE_AUTO));
+-    setRetries(reader.getInt(kRetries));
+-    setRetryPause(reader.getInt(kRetryPause));
+ }
+ 
+ 
+--- a/src/net/Network.cpp
++++ b/src/net/Network.cpp
+@@ -72,9 +72,7 @@
+     const Pools &pools = controller->config()->pools();
+     m_strategy = pools.createStrategy(m_state);
+ 
++    // ATLAS V2: donation strategy is never instantiated; upstream credits retained.
+-    if (pools.donateLevel() > 0) {
+-        m_donate = new DonateStrategy(controller, this);
+-    }
+ 
+     m_timer = new Timer(this, kTickInterval, kTickInterval);
+ }
+--- a/src/base/net/stratum/benchmark/BenchConfig.cpp
++++ b/src/base/net/stratum/benchmark/BenchConfig.cpp
+@@ -87,6 +87,12 @@
+         return nullptr;
+     }
+ 
++    // ATLAS V2: only the local, default-seed benchmark is admitted.
++    if (Json::getBool(object, kSubmit) || !Json::getValue(object, kVerify).IsNull() ||
++        !Json::getValue(object, kToken).IsNull() || !Json::getValue(object, kId).IsNull() ||
++        !Json::getValue(object, kSeed).IsNull() || !Json::getValue(object, kHash).IsNull()) {
++        return nullptr;
++    }
+     const uint32_t size     = getSize(Json::getString(object, kSize));
+     const String id         = Json::getString(object, kVerify);
+ 
+--- a/src/core/config/Config_default.h
++++ b/src/core/config/Config_default.h
+@@ -57,9 +57,9 @@
+     },
+     "cpu": {
+         "enabled": true,
++        "huge-pages": false,
+-        "huge-pages": true,
+         "huge-pages-jit": false,
++        "hw-aes": false,
+-        "hw-aes": null,
+         "priority": null,
+         "memory-pool": false,
+         "yield": true,
+@@ -85,14 +85,14 @@
+         "cn/0": false,
+         "cn-lite/0": false
+     },
++    "donate-level": 0,
+-    "donate-level": 1,
+     "donate-over-proxy": 1,
+     "log-file": null,
+     "pools": [
+         {
+             "algo": null,
+             "coin": null,
++            "url": "",
+-            "url": "donate.v2.xmrig.com:3333",
+             "user": "YOUR_WALLET_ADDRESS",
+             "pass": "x",
+             "rig-id": null,
+--- a/src/version.h
++++ b/src/version.h
+@@ -11,7 +11,7 @@
+ #define APP_ID        "xmrig"
+ #define APP_NAME      "XMRig"
+ #define APP_DESC      "XMRig miner"
++#define APP_VERSION   "6.27.0-atlas-v2" // Modified 2026-12-22; unofficial restricted candidate
+-#define APP_VERSION   "6.27.0"
+ #define APP_DOMAIN    "xmrig.com"
+ #define APP_SITE      "www.xmrig.com"
+ #define APP_COPYRIGHT "Copyright (C) 2016-2026 xmrig.com"
+--- /dev/null
++++ b/ATLAS-CHANGES.txt
+@@ -0,0 +1,8 @@
++ATLAS XMR SOLO 1 V2 - modified 2026-12-22
++NOT APPROVED FOR OPERATION. Unofficial restricted variant of XMRig 6.27.0.
++Original copyright, GPL-3.0-or-later license and authorship remain in the source.
++No authorized operational destinations; no application DNS/TCP connections.
++No automatic account rights or token privilege adjustment; normal pages only.
++HTTP/TLS/HWLOC/GPU/DMI/ENV disabled; software AES; local benchmark only.
++RandomX core sources and arithmetic are unchanged. Functional correctness is untested.
++See the patch, build recipe, security report and pending laboratory protocol.
